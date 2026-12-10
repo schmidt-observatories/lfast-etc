@@ -59,5 +59,6 @@ and pass it in:
 The ETC reads the columns ``lam`` [nm, vacuum], ``flux`` [ph/s/m\ :sup:`2`/um/arcsec\ :sup:`2`]
 and ``trans``. Use a wavelength grid at least as fine as your resel (R >= 50,000 for CSHELL) if
 airglow lines matter to you. ``Sky.transmission(wavelength_nm)`` exposes the atmospheric
-transmission; it is applied to the source only with ``LFASTETC(apply_extinction=True)``, which
-double counts the extinction already inside :math:`K_{opt}` (see :doc:`physics`).
+transmission; it is applied to the source only with ``LFASTETC(lsf=None, apply_extinction=True)``, which
+double counts the extinction already inside :math:`K_{opt}` (see :doc:`physics`). The sky radiance
+is taken as given at the ground: the atmosphere in :math:`K_{opt}` is divided out of the sky path.

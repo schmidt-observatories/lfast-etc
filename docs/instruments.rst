@@ -27,7 +27,10 @@ table <https://www.wiyn.org/Instruments/wiynbench.html>`_ that reach 400 nm, gen
 spectrograph efficiency scales with the grating's peak efficiency relative to 72%, and
 everything else is the anchor's placeholder. The table's resolutions are for the WIYN red fiber
 cable at 2x2 binning, so these are scalings, not LFAST measurements. Wavelength ranges are
-clipped to the 400-1800 nm throughput curves; ``bench_r1800`` stops at 686 nm because
+clipped to 400-870 nm: 400 nm is the blue end of the throughput curves, and beyond 870 nm the
+combiner dichroic hands over to the infrared arm (870-930 nm transition, Choi et al. 2026) and the
+flat placeholder QE says nothing about the silicon roll-off, so the 860 l/mm order-1 mode
+(996-1164 nm) is not offered. ``bench_r1800`` stops at 686 nm because
 :math:`K_{opt}` drops to 5e-9 at the 687 nm O\ :sub:`2` band.
 
 **Bench detector and gain.** The Bench presets describe the WIYN STA1 CCD (`characteristics

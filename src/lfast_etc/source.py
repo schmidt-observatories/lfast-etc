@@ -107,6 +107,8 @@ class Source:
     @classmethod
     def flat(cls, mag, band="V", system="AB", kind="fnu"):
         """Flat spectrum: constant ``F_nu`` (``kind="fnu"``) or ``F_lambda``."""
+        if kind not in ("fnu", "flam"):
+            raise ValueError(f"kind must be 'fnu' or 'flam', got {kind!r}")
         if kind == "fnu":
             shape = lambda wl: 1.0 / np.asarray(wl, float) ** 2
         else:
@@ -128,6 +130,8 @@ class Source:
         fl = np.asarray(flux, float)
         if wl.ndim != 1 or wl.shape != fl.shape:
             raise ValueError("wavelength_nm and flux must be 1-D arrays of equal length")
+        if not (np.all(np.isfinite(wl)) and np.all(np.isfinite(fl))) or np.any(wl <= 0) or np.any(fl < 0):
+            raise ValueError("wavelength_nm must be finite and > 0, flux finite and >= 0")
         order = np.argsort(wl)
         wl, fl = wl[order], fl[order]
         if flux_unit not in ("flam", "fnu", "W/m2/nm"):

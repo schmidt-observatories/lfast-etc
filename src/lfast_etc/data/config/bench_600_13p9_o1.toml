@@ -4,9 +4,9 @@
 # Table coverage 2724 A, red-cable resolution 2.86 A at 2x2 binning.
 [instrument]
 name = "bench_600_13p9_o1"
-description = "WIYN Bench, 600 @ 13.9 deg, order 1, 614-886 nm, R~2880"
+description = "WIYN Bench, 600 @ 13.9 deg, order 1, 614-870 nm, R~2880 (clipped at 870 nm)"
 wavelength_min_nm = 613.8
-wavelength_max_nm = 886.2
+wavelength_max_nm = 870.0
 resolving_power = 2875
 pixels_per_resel = 2.2    # dispersion direction only, as bench_r1800
 spectrograph_efficiency = 0.292  # grating peak efficiency 70% vs 72% for the 600 @ 10.1 anchor

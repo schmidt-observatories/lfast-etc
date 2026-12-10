@@ -19,7 +19,7 @@ import numpy as np
 
 KOPT_EPS = 1e-6   # K_opt below this is a telluric core: zero throughput, bin invalid (#12)
 
-from .constants import THROUGHPUT_DIR, positive
+from .constants import THROUGHPUT_DIR, Frozen, positive
 
 # Choi et al. 2026 (SPIE 14147, 1414736) throughput budget for one unit telescope, star path.
 # These are the wavelength-independent stages the paper quotes; the wavelength-dependent
@@ -57,8 +57,10 @@ FIBERS = {
 
 
 @dataclass
-class Telescope:
+class Telescope(Frozen):
     """An array of identical LFAST unit telescopes feeding one spectrograph.
+
+    Immutable after construction: build a new ``Telescope`` to change a parameter.
 
     Parameters
     ----------
@@ -159,6 +161,9 @@ class Telescope:
                       np.load(THROUGHPUT_DIR / f"Kopt_value_{s}.npy"))
         self._eta = (np.load(THROUGHPUT_DIR / "Eta_fib_wavelength.npy"),
                      np.load(THROUGHPUT_DIR / f"Eta_fib_value_{s}.npy"))
+        for a in self._kopt + self._eta:
+            a.setflags(write=False)
+        self._freeze()
 
     # ---- geometry -----------------------------------------------------------
     @property
@@ -331,7 +336,10 @@ class Telescope:
         return self.kopt(wavelength_nm) * self.seeing_factor(wavelength_nm)
 
     def throughput_extended(self, wavelength_nm):
-        """Telescope throughput for a source filling the fiber: ``K_opt / eta_fib``."""
+        """Telescope throughput for a source *above the atmosphere* filling the fiber:
+        ``K_opt / eta_fib``. It still carries the atmospheric extinction in ``K_opt``, so it is
+        not the throughput of the night sky, whose radiance is already given at the ground
+        (``LFASTETC`` divides the atmosphere back out of its sky path)."""
         return self.kopt(wavelength_nm) / self.eta_fib(wavelength_nm)
 
     def describe(self):

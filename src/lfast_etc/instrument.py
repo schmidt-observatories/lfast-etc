@@ -6,7 +6,7 @@ import tomllib
 
 import numpy as np
 
-from .constants import CONFIG_DIR, positive
+from .constants import CONFIG_DIR, Frozen, positive
 
 PROFILES = ("uniform", "tophat", "gaussian")
 BLUR_SIGMA_PX = 0.35      # camera blur applied to the top-hat fiber image [pixels], ~0.8 px FWHM
@@ -59,8 +59,8 @@ def list_instruments():
 
 
 @dataclass
-class Instrument:
-    """A spectrograph configuration.
+class Instrument(Frozen):
+    """A spectrograph configuration. Immutable after construction: use :meth:`replace`.
 
     All parameters are held constant with wavelength; ``qe`` may be a scalar
     or a callable ``qe(wavelength_nm)`` for a wavelength-dependent curve.
@@ -150,6 +150,7 @@ class Instrument:
             self.fiber_image_px = positive("fiber_image_px", self.fiber_image_px)
         if self.profile not in PROFILES:
             raise ValueError(f"profile must be one of {PROFILES}, got {self.profile!r}")
+        self._freeze()
 
     # ---- extraction aperture and detector profile (#13, #19) ----------------
     @property
@@ -192,7 +193,13 @@ class Instrument:
         return dataclasses.replace(self, **changes)
 
     def qe_at(self, wavelength_nm):
-        return self.qe(wavelength_nm) if callable(self.qe) else self.qe
+        """Detector QE at ``wavelength_nm``; a callable ``qe`` must return finite values in [0, 1]."""
+        if not callable(self.qe):
+            return self.qe
+        q = self.qe(wavelength_nm)
+        if not np.all(np.isfinite(q)) or np.any(np.asarray(q) < 0) or np.any(np.asarray(q) > 1):
+            raise ValueError("qe(wavelength_nm) must return finite values between 0 and 1")
+        return q
 
     @property
     def efficiency(self):

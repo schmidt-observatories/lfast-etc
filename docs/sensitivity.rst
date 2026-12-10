@@ -68,8 +68,11 @@ reads_needed
 The smallest number of reads that keeps the brightest pixel below ``margin * full_well``
 (``0 < margin <= 1``) in a total exposure; 1 when the instrument's full well is unknown. The
 brightest pixel is the resel's light times the detector profile's peak fraction on the most heavily loaded
-detector, so the estimate is optimistic (see :doc:`physics`). Reads shorter than
-``Instrument.min_exptime`` are not prevented: check ``ETCResult.below_min_exptime``. Notebook 05
+detector, so the estimate is optimistic (see :doc:`physics`). If those reads
+would each be shorter than ``Instrument.min_exptime`` the source is too bright for that exposure
+and ``reads_needed`` raises ``ValueError``; ``etc.read_plan(source, exptime, margin)`` returns
+the same answer as a dict (``n_exp``, ``read_time_s``, ``max_reads``, ``feasible``, ``reason``)
+without raising. Notebook 05
 uses it to split bright He 10830 hosts into reads.
 
 Array scaling

@@ -4,9 +4,9 @@
 # Table coverage 2152 A, red-cable resolution 2.68 A at 2x2 binning.
 [instrument]
 name = "bench_740vph_o1"
-description = "WIYN Bench, 740 VPH, order 1, 772-987 nm, R~3600"
+description = "WIYN Bench, 740 VPH, order 1, 772-870 nm, R~3600 (clipped at 870 nm)"
 wavelength_min_nm = 772.2
-wavelength_max_nm = 987.4
+wavelength_max_nm = 870.0
 resolving_power = 3599
 pixels_per_resel = 2.2    # dispersion direction only, as bench_r1800
 spectrograph_efficiency = 0.300  # no peak efficiency listed for the VPH gratings: anchor value kept

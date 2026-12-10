@@ -45,10 +45,19 @@ contains** the fiber injection efficiency :math:`\eta_{fib}` (the 50 um and 18 u
 extinction. Hence
 
 * star (point source): :math:`K_{opt}`,
-* sky (fills the fiber uniformly, no injection loss): :math:`K_{opt}/\eta_{fib}`.
+* sky (fills the fiber uniformly, no injection loss): :math:`K_{opt}/(\eta_{fib}\,T_{atm})`.
 
-``apply_extinction`` is therefore ``False`` by default; set it to ``True`` only with a
-:math:`K_{opt}` that excludes the atmosphere.
+The SkyCalc radiance is the sky as it arrives at the ground, so the atmospheric extinction inside
+:math:`K_{opt}` must not be applied to it a second time: the sky path divides :math:`K_{opt}` by
+the SkyCalc transmission :math:`T_{atm}` box-averaged over 1 nm (the sampling of :math:`K_{opt}`,
+floored at 0.2). Before 0.1.4 the sky went through the atmosphere twice, which made it 17% too
+faint at 550 nm (44% at 412 nm) and sky-limited Bench depths about 0.07 mag too deep. The division
+uses SkyCalc's atmosphere (PWV 2.5 mm) for the one in :math:`K_{opt}` (LBLRTM, 5 mm), so it is
+exact in the continuum and approximate inside water bands.
+
+``apply_extinction`` is ``False`` by default; set it to ``True`` only with a
+:math:`K_{opt}` that excludes the atmosphere, and only with ``lsf=None`` (with an LSF the resolved
+transmission is always applied once, and asking for it again raises ``ValueError``).
 
 Sky
 ---
@@ -59,8 +68,11 @@ sampling) gives the radiance :math:`B_{sky}` in ph s\ :sup:`-1` m\ :sup:`-2` um\
 arcsec\ :sup:`-2`. Every SkyCalc sample inside a resel is averaged (nearest sample if the resel is
 narrower than the table sampling). With the fiber solid angle :math:`\Omega`,
 
-.. math:: N_{sky}(\lambda_j) = \frac{N\,A\,\Omega\,(K_{opt}/\eta_{fib})\,S_{opt}\,QE\,
+.. math:: N_{sky}(\lambda_j) = \frac{N\,A\,\Omega\,K_{opt}/(\eta_{fib}\,T_{atm})\,S_{opt}\,QE\,
    B_{sky}\,\delta\lambda_j}{n_{pix}} \quad [\mathrm{e^-\,s^{-1}\,pixel^{-1}}].
+
+:math:`T_{atm}` takes the atmosphere inside :math:`K_{opt}` back out, because :math:`B_{sky}` is
+already the radiance at the ground (see "Throughput conventions").
 
 Pass ``Sky(path, scale)`` to use another SkyCalc file or a crude moon scaling (see :doc:`sky`).
 
@@ -128,7 +140,8 @@ The brightest pixel is :math:`(f\,(N_* + n_{pix} N_{sky})\,p + D)\,t/n_{exp}` wi
 ``peak_fraction`` above and :math:`f` the fraction of the telescopes on the most heavily loaded
 input (a full group of 20 for ``N = 21``, one telescope in independent mode), flagged against
 ``full_well``; ``reads_needed`` returns the smallest :math:`n_{exp}` that keeps it under a margin of
-the well. The image is centred on a pixel, the maximum for a single resel; for a continuum
+the well, and raises if that many reads would each be shorter than ``Instrument.min_exptime``
+(``read_plan`` returns both limits and the reason). The image is centred on a pixel, the maximum for a single resel; for a continuum
 source the neighbouring resels add along the dispersion, which makes the single-resel peak about
 5% conservative for the top hat and about 10% optimistic for the Gaussian. An
 ``Instrument`` without a ``full_well`` (``inf``) is never flagged and reports
@@ -264,31 +277,57 @@ is the bare-disc upper limit. Seeing outside the table is clamped to its edges. 
 Known limitations
 -----------------
 
-* QE is a flat placeholder per instrument (pass a callable ``qe(wavelength_nm)`` for a curve).
-* CSHELL slit losses are placeholders. Full wells are the WIYN STA1 value (87,500 e-) for the
-  Bench and 55,000 e- for CSHELL (Brown et al. 2026, Table 1: the 1%-linear well at the default
-  bias; up to 234,000 e- at higher bias).
-* One sky table at airmass 1.3, sampled at R=20,000; no airmass or moon-phase model beyond a
-  scale factor. For the CSHELL presets (R > 20,000) each resel takes the nearest sample, so
-  airglow lines are pre-smoothed to R=20,000; regenerate a finer SkyCalc table for line-level work.
-* :math:`K_{opt}` is sampled at 1 nm; the telluric treatment is coarse and belongs to the
-  airmass assumed by Choi et al., not necessarily 1.3.
+Placeholders, not measurements. These set the absolute depth and nothing in a result flags them:
+
+* Spectrograph efficiency :math:`S_{opt}` (0.30 Bench, 0.10 CSHELL) and the CSHELL slit
+  throughputs (0.75 and 0.50) are placeholders. At 550 nm the Bench loses 70% of the light here.
+* QE is flat per instrument (0.75 Bench, 0.80 CSHELL). Pass a callable ``qe(wavelength_nm)`` for a
+  curve; it must return values in [0, 1].
+* The Bench presets other than ``bench_r1800`` are scalings of that one configuration from the WIYN
+  table, not LFAST measurements. They stop at 870 nm, where the combiner dichroic starts to hand
+  over to the infrared arm and the flat QE stops being defensible.
+* Pixels per resolution element: the Bench presets use 2.2 px along the dispersion (reference
+  notebook). The WIYN STA1 dispersion for the anchor configuration implies about 4.4 px at 1x1
+  binning, which would cost 0.1 to 0.3 mag at the faint end. Unresolved until the binning and the
+  projected fiber image are confirmed; override ``pixels_per_resel`` to bracket it.
 * The fiber-image height (``fiber_image_px``) defaults to a circular image; the measured 1x1 value
   is still needed from the LFAST team, and the reference seeing of the throughput curves is a
   placeholder (see :ref:`aperture` and :ref:`seeing`).
+* Full wells are the WIYN STA1 value (87,500 e-) for the Bench and 55,000 e- for CSHELL (Brown et
+  al. 2026, Table 1: the 1%-linear well at the default bias; up to 234,000 e- at higher bias).
+
+Noise model:
+
+* Howell's equation only: source, sky, dark and read noise. No sky-subtraction noise, scattered
+  light, flat-field or other systematic floor, so very high SNR values are photon-limited ideals.
 * Reads shorter than ``Instrument.min_exptime`` (8 s Fowler minimum for CSHELL) are flagged in
-  ``ETCResult.below_min_exptime``; the read noise is not adjusted.
-* No telluric absorption in the *source* path unless ``apply_extinction=True`` (and then the
-  extinction already in :math:`K_{opt}` is double counted).
-* Blackbody SEDs only, unless you supply a spectrum.
-* No spectral line-spread function: spectral lines are averaged over the resel (equivalent width
-  preserved) but not convolved with the instrument profile; the detector ``profile`` serves the
-  peak-pixel estimate only.
+  ``ETCResult.below_min_exptime``; the read noise is not adjusted and read-out dead time is not
+  charged. ``read_plan`` reports whether a split into reads is feasible.
+* With the 50 um fiber the point-source path still carries the 78.5% combiner loss in
+  :math:`K_{opt}`, although that fiber is modelled as bypassing the combiner.
+
+Sky and atmosphere:
+
+* One sky table: grey time (moon up), airmass 1.3, sampled at R=20,000; no airmass or moon-phase
+  model beyond a scale factor (see :doc:`sky` for a dark-time proxy). For the CSHELL presets
+  (R > 20,000) airglow lines are pre-smoothed to R=20,000; regenerate a finer SkyCalc table for
+  line-level work.
+* The atmosphere inside :math:`K_{opt}` (LBLRTM, 5 mm PWV, 1 nm sampling) is replaced by the
+  SkyCalc one (2.5 mm) on the fine grid of the line-spread-function path, so telluric lines in the
+  source are resolved only to the sky table's sampling, and deep bands are approximate.
+
+Sources and lines:
+
+* Blackbody, power-law and flat shapes are built in; anything else is a user spectrum
+  (``Source.from_arrays``). Magnitudes use box bandpasses with scalar zero points, so a catalogue
+  magnitude in a real filter can differ by several hundredths.
+* The default ``lsf="gaussian"`` convolves source and sky with a Gaussian of FWHM one resel; the
+  line shape is assumed, not measured. With ``lsf=None`` lines are only averaged over the resel
+  (equivalent width preserved).
 * :math:`K_{opt}` is sampled every 1 nm. Samples below ``KOPT_EPS = 1e-6`` (687, 761, 1129 nm,
   the 1336-1424 nm water band, 1797 nm) are treated as exactly zero, and so is every wavelength
   whose interpolation interval touches such a sample, so a telluric core is NaN regardless of
   where the bin centres fall (#12). Small but finite samples (the 687 nm B-band wing, 950 nm)
   still give large, finite exposure times.
-* The default sky is grey time (moon up); see :doc:`sky` for a dark-time proxy.
 * ``grid="uniform"`` samples the band every ``step_nm`` but every bin stays one resel wide, so
   it over- or undersamples; it exists for plotting on a regular grid, not for summing counts.

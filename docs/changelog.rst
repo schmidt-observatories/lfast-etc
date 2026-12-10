@@ -1,6 +1,49 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+Fixed
+
+* **Sky no longer attenuated twice.** The SkyCalc radiance is already at the ground, but the sky
+  path sent it through ``K_opt``, which carries atmospheric extinction. The 1 nm box-averaged
+  SkyCalc transmission is now divided out of the sky path (both the LSF and the boxcar path). The
+  sky is 17% brighter at 550 nm and 44% brighter at 412 nm than before; for a 5800 K star on
+  ``bench_r1800`` the 1 h, SNR 10 limit at 550 nm moves from V = 19.79 to 19.72 and the SNR of a
+  V = 19 star in 900 s from 8.54 to 8.23. Read- and source-limited cases (CSHELL) are unchanged.
+
+Changed (these used to return a number; they now raise)
+
+* ``Telescope``, ``Instrument``, ``Sky`` and ``LFASTETC`` are immutable after construction:
+  setting an attribute raises ``AttributeError``. Changing a telescope that an ``LFASTETC`` had
+  already been built from used to leave the engine on stale rates (SNR 7.95 against 12.07 for a
+  fresh 40-telescope engine). Cached arrays (throughputs, sky rates, wavelength grids) are
+  read-only. Use ``Instrument.replace(...)`` or build a new object.
+* ``LFASTETC(apply_extinction=True)`` with an LSF (the default) raises ``ValueError``; it was
+  silently ignored. It still works with ``lsf=None``.
+* ``snr_grid`` rejects negative or non-finite exposure times and non-finite magnitudes;
+  ``exptime_vs_mag`` rejects non-finite magnitudes.
+* ``Source.flat(kind=...)`` rejects anything but ``"fnu"`` and ``"flam"`` (a typo used to mean
+  ``"flam"``); ``Source.from_arrays`` rejects negative or non-finite flux and wavelengths.
+* A callable ``qe`` must return finite values in [0, 1]; ``oversample`` must be an integer.
+* ``reads_needed`` raises ``ValueError`` when the reads it would return are shorter than
+  ``Instrument.min_exptime`` (bare CSHELL, 4800 K star at J = 0, 300 s: 53 reads needed, 37 fit).
+* Bench presets stop at 870 nm (combiner dichroic transition; flat placeholder QE beyond).
+  ``bench_316_7p0_o1``, ``bench_600_13p9_o1`` and ``bench_740vph_o1`` are clipped there and
+  ``bench_860_30p9_o1`` (996-1164 nm) is removed.
+
+Added
+
+* ``LFASTETC.read_plan(source, exptime, margin)``: reads, read time, the most reads that fit above
+  the minimum read time, whether the plan is feasible and why not.
+
+Docs
+
+* "Known limitations" rewritten: it no longer says there is no line-spread function or that only
+  blackbodies are supported, and it now lists the placeholder inputs (spectrograph efficiency, QE,
+  slit loss, Bench sampling) and what the noise model leaves out.
+
 0.1.3 (2026-10-29)
 ------------------
 
