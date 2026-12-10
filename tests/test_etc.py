@@ -7,7 +7,7 @@ from reference_notebook import run as reference_run
 
 def test_regression_against_reference_notebook():
     """Bench, 400-1800 nm resel grid, 5800 K V=15 star with an H-alpha line, SNR=50."""
-    wl_ref, t_ref, nstar_ref, nsky_ref = reference_run(spectral_lines=())
+    wl_ref, t_ref, nstar_ref, nsky_ref = reference_run(spectral_lines=(), sky_at_ground=True)
     # the reference evaluates the Bench over the whole throughput range, so widen the preset bandpass
     wide = Instrument.from_preset("bench_r1800", wavelength_min_nm=400, wavelength_max_nm=1800,
                                   fiber_image_px=1.0)      # the notebook counts the dispersion direction only
@@ -105,7 +105,7 @@ def test_line_equivalent_width_preserved_on_coarse_grid():
     fine = np.linspace(655, 657.6, 20001)
     np.testing.assert_allclose(src.line_factor(fine, fine[1] - fine[0]), src.line_factor(fine), atol=1e-6)
     assert etc.reads_needed(Source.blackbody(5800, 15), 600) == 1
-    assert etc.reads_needed(Source.blackbody(5800, 2), 600) > 1
+    assert etc.reads_needed(Source.blackbody(5800, 8), 600) > 1
     with pytest.raises(ValueError):
         src.add_line(500, 1.5, 0.1)
 
@@ -168,7 +168,7 @@ def test_cshell_presets_follow_the_irtf_detector_and_dispersion():
 def test_bench_modes_follow_the_wiyn_table():
     """R and efficiency scale from the bench_r1800 anchor (600 @ 10.1, 5500 A / 3.35 A, 72%)."""
     bench = [n for n in list_instruments() if n.startswith("bench_")]
-    assert len(bench) == 15 and "bench_316_63p4_o14" not in bench   # that mode is < 400 nm
+    assert len(bench) == 14 and "bench_316_63p4_o14" not in bench   # that mode is < 400 nm (and 860 o1 is > 870 nm)
     m = Instrument.from_preset("bench_316_63p4_o9")        # 6563 A / 0.23 A, 50%
     assert abs(m.resolving_power - 1800 * (6563 / 0.23) / (5500 / 3.35)) < 1
     assert abs(m.spectrograph_efficiency - 0.3 * 50 / 72) < 1e-3
@@ -285,7 +285,7 @@ def test_summary_types_exptime_vs_mag_callable_qe_and_plots():
     qe_curve = lambda w: 0.9 - 0.5 * (np.asarray(w) - 412) / 300
     e2 = LFASTETC(Instrument.from_preset("bench_r1800", qe=qe_curve))
     assert e2.throughputs()["qe"][0] > e2.throughputs()["qe"][-1]
-    ext = LFASTETC("bench_r1800", apply_extinction=True)
+    ext = LFASTETC("bench_r1800", apply_extinction=True, lsf=None)
     assert np.all(ext.throughputs()["star"] <= etc.throughputs()["star"])
     assert LFASTETC("bench_r1800", sky=Sky(scale=0.5)).sky_rate_per_pixel()[0] == pytest.approx(0.5 * etc.sky_rate_per_pixel()[0])
     assert abs(Source.flat(20, "V", "AB", kind="flam").magnitude("V", "AB") - 20) < 1e-9

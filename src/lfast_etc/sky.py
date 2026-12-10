@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from .constants import SKY_DIR, positive
+from .constants import SKY_DIR, Frozen, positive
 
 DEFAULT_SKY = SKY_DIR / "skytable_secz1.3.fits"
 
@@ -17,10 +17,13 @@ def _load(path):
         flux = np.asarray(d["flux"], float)
         trans = np.asarray(d["trans"], float)
     o = np.argsort(lam)
-    return lam[o], flux[o], trans[o]
+    out = lam[o], flux[o], trans[o]
+    for a in out:
+        a.setflags(write=False)                     # cached and shared between Sky objects
+    return out
 
 
-class Sky:
+class Sky(Frozen):
     """Sky radiance and transmission from a SkyCalc FITS table.
 
     The bundled table is **grey time**: the ESO SkyCalc model at 2640 m (no
@@ -46,6 +49,7 @@ class Sky:
         self.path = str(path)
         self.scale = positive("scale", scale, allow_zero=True)
         self.wavelength_nm, self._flux, self._trans = _load(self.path)
+        self._freeze()
 
     def _bin_mean(self, values, wavelength_nm, delta_lambda_nm):
         """Mean of a table column over ``[lambda - dl/2, lambda + dl/2]``; the nearest

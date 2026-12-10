@@ -12,15 +12,17 @@ reference-notebook configuration) and is not regenerated. The other modes are
 scaled from it: R keeps the table's ratio to that row (R = 1800 at 5500/3.35),
 the spectrograph efficiency scales with grating peak efficiency relative to its
 72%, and everything else (pixels/resel, QE, detector) is the same placeholder.
-Wavelength ranges are clipped to the 400-1800 nm throughput curves; a mode
-entirely outside them is skipped.
+Wavelength ranges are clipped to 400 nm (the blue end of the throughput curves)
+and to 870 nm in the red: the LFAST combiner dichroic hands over to the infrared
+arm across 870-930 nm (Choi et al. 2026) and the flat placeholder QE says nothing
+about the silicon roll-off beyond. A mode entirely outside 400-870 nm is skipped.
 """
 from pathlib import Path
 
 CONFIG = Path(__file__).resolve().parents[1] / "src/lfast_etc/data/config"
 ANCHOR_R, ANCHOR_RES = 1800.0, 5500.0 / 3.35      # bench_r1800 and its table row
 ANCHOR_S_OPT, ANCHOR_EFF = 0.3, 72.0
-WMIN, WMAX = 400.0, 1800.0
+WMIN, WMAX = 400.0, 870.0
 
 STA1_NOTE = '''# Detector: WIYN STA1 CCD (wiyn.org/Instruments/STA1vsT2KA.html), 18-bit ADC, three gain modes:
 #   mode     e-/DN   read noise   ADC limit     binding limit
@@ -61,8 +63,10 @@ def main():
         lo = max(WMIN, (central - coverage / 2) / 10)
         hi = min(WMAX, (central + coverage / 2) / 10)
         clipped = lo > (central - coverage / 2) / 10 + 1e-9
-        if hi <= lo:   # 316 @ 63.4 order 14 (378-400 nm) lies entirely below the throughput curves
-            print(f"skip {grating} order {order}: {central} A is below the {WMIN:.0f} nm throughput floor")
+        clipped_red = hi < (central + coverage / 2) / 10 - 1e-9
+        if hi <= lo:   # 316 @ 63.4 order 14 (378-400 nm) and 860 @ 30.9 order 1 (996-1164 nm)
+            print(f"skip {grating} order {order}: {central} A lies outside {WMIN:.0f}-{WMAX:.0f} nm")
+            (CONFIG / f"{preset_name(grating, order)}.toml").unlink(missing_ok=True)
             continue
         r = ANCHOR_R * (central / res) / ANCHOR_RES
         s_opt = ANCHOR_S_OPT * (eff / ANCHOR_EFF if eff else 1.0)
@@ -70,6 +74,8 @@ def main():
         desc = f"WIYN Bench, {grating.replace(' @ ', ' @ ')}{'' if 'VPH' in grating else ' deg'}, order {order}, {lo:.0f}-{hi:.0f} nm, R~{round(r, -1):.0f}"
         if clipped:
             desc += " (clipped at 400 nm)"
+        if clipped_red:
+            desc += " (clipped at 870 nm)"
         if note:
             desc += f" ({note})"
         eff_line = f"# grating peak efficiency {eff}% vs 72% for the 600 @ 10.1 anchor" if eff else \

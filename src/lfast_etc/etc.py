@@ -29,7 +29,7 @@ from .instrument import Instrument, BLUR_SIGMA_PX, peak_pixel_fraction
 from .telescope import Telescope, KOPT_EPS
 from .sky import Sky
 from .source import Source
-from .constants import positive
+from .constants import Frozen, positive
 
 MAX_BINS = 5_000_000   # guard against absurd resolving powers (memory)
 LSFS = ("gaussian", "tophat")
@@ -223,12 +223,13 @@ class PixelResult:
         return t
 
 
-class LFASTETC:
+class LFASTETC(Frozen):
     """Exposure time calculator for one instrument on the LFAST array.
 
     The object is immutable after construction (throughputs and the sky rate
-    are precomputed): build a new ``LFASTETC`` instead of changing
-    ``instrument``/``telescope``/``sky`` attributes.
+    are precomputed), and so are its ``instrument``, ``telescope`` and ``sky``:
+    setting an attribute on any of them raises ``AttributeError``, and the
+    cached arrays are read-only. Build a new ``LFASTETC`` instead.
 
     Parameters
     ----------
@@ -254,8 +255,9 @@ class LFASTETC:
     apply_extinction : bool
         Multiply the source by the SkyCalc atmospheric transmission. Off by
         default because ``K_opt`` already includes extinction at the
-        reference airmass. Ignored with an ``lsf``, which always applies the
-        resolved transmission once (see below).
+        reference airmass. Only valid with ``lsf=None``: the LSF path always
+        applies the resolved transmission once (see below), so asking for it
+        there raises ``ValueError``.
     lsf : {"gaussian", "tophat", None}
         Line-spread function. With one, the source, the sky and the atmospheric
         transmission are evaluated on a fine working grid (``oversample``
@@ -289,7 +291,15 @@ class LFASTETC:
                                   fiber="18um" if fiber is None else fiber)
         self.telescope = telescope
         self.sky = sky or Sky()
-        self.apply_extinction = apply_extinction
+        if lsf is not None and lsf not in LSFS:
+            raise ValueError(f"lsf must be one of {LSFS} or None, got {lsf!r}")
+        if grid not in ("resel", "uniform"):
+            raise ValueError("grid must be 'resel' or 'uniform'")
+        self.lsf = lsf if grid == "resel" else None       # pixels are laid out from the resel grid: a uniform grid is boxcar-only
+        if apply_extinction and self.lsf is not None:
+            raise ValueError("apply_extinction=True has no effect with an lsf (the resolved atmospheric "
+                             "transmission is already applied once); pass lsf=None or drop apply_extinction")
+        self.apply_extinction = bool(apply_extinction)
         lo, hi = self.telescope.wavelength_range_nm
         slo, shi = float(self.sky.wavelength_nm.min()), float(self.sky.wavelength_nm.max())
         wmin = self.instrument.wavelength_min_nm if wavelength_min_nm is None else positive("wavelength_min_nm", wavelength_min_nm)
@@ -307,13 +317,16 @@ class LFASTETC:
         self._throughput = self._compute_throughputs()
         self._sky_rate_pix = (self.sky.radiance_per_bin(self.wavelength, self.delta_lambda)
                               * self._throughput["sky"] / self.n_pix)
-        if lsf is not None and lsf not in LSFS:
-            raise ValueError(f"lsf must be one of {LSFS} or None, got {lsf!r}")
-        self.lsf = lsf if grid == "resel" else None       # pixels are laid out from the resel grid: a uniform grid is boxcar-only
         self.oversample = None
         if self.lsf is not None:
+            if int(oversample) != oversample:
+                raise ValueError(f"oversample must be a positive integer, got {oversample!r}")
             self.oversample = int(positive("oversample", oversample))
             self._lsf_setup()
+        for a in list(vars(self).values()) + list(self._throughput.values()) + list(getattr(self, "_sky_radiance", {}).values()):
+            if isinstance(a, np.ndarray):
+                a.setflags(write=False)               # cached and handed out in results: callers must not edit them
+        self._freeze()
 
     # ---- line-spread function and pixel grid --------------------------------
     def _lsf_setup(self):
@@ -353,7 +366,9 @@ class LFASTETC:
         self._fine_clear = (tel.kopt(lf) > 0) & (k_eff >= KOPT_EPS)                          # kopt's rule, on the resolved curve
         self._fine_star_factor = common * k_eff                                               # e-/s/nm per ph/s/m^2/nm
         radiance = sky.radiance_per_bin(lf, self._fine_dl)                                  # ph/s/m^2/nm/arcsec^2
-        sky_density = common * tel.throughput_extended(lf) / t_1nm * t_res * tel.fiber_solid_angle_arcsec2 * radiance   # e-/s/nm, whole array
+        # sky: the SkyCalc radiance is what arrives at the ground, so K_opt's atmosphere comes out
+        # and none goes back in (the source path above puts the resolved transmission back)
+        sky_density = common * tel.throughput_extended(lf) / t_1nm * tel.fiber_solid_angle_arcsec2 * radiance   # e-/s/nm, whole array
         sky_c = self._convolve(sky_density)
         rad_c = self._convolve(radiance)                                                    # the sky as the spectrograph sees it
         self._sky_radiance = {"resel": self._integrate(rad_c, *self._resel_edges) / self.delta_lambda,
@@ -412,17 +427,21 @@ class LFASTETC:
         qe = ins.qe_at(wl) * np.ones_like(wl)
         trans = self.sky.transmission(wl) if self.apply_extinction else 1.0
         common = tel.area_m2 * tel.n_telescopes * ins.efficiency * qe * self.delta_lambda
+        # The SkyCalc radiance is what arrives at the ground, but K_opt carries atmospheric
+        # extinction: divide its 1 nm atmosphere out of the sky path (floored at 0.2 as in the
+        # LSF path) so the sky is not attenuated twice.
+        t_1nm = np.clip(self.sky.transmission_smoothed(wl, 1.0), 0.2, 1.0)
         return {
             "star": common * tel.throughput_point_source(wl) * trans,
-            "sky": common * tel.throughput_extended(wl) * tel.fiber_solid_angle_arcsec2,
+            "sky": common * tel.throughput_extended(wl) / t_1nm * tel.fiber_solid_angle_arcsec2,
             "qe": qe,
         }
 
     def throughputs(self):
         """Per-bin conversion factors for the whole array, QE included.
         ``star``: photons/s/m^2/nm -> e-/s per resel [m^2 nm e-/ph].
-        ``sky``: ph/s/m^2/nm/arcsec^2 -> e-/s per resel [m^2 nm arcsec^2 e-/ph]
-        (the fiber solid angle is folded in)."""
+        ``sky``: ph/s/m^2/nm/arcsec^2 *at the ground* -> e-/s per resel [m^2 nm arcsec^2 e-/ph]
+        (the fiber solid angle is folded in, the atmosphere in ``K_opt`` is divided out)."""
         return self._throughput
 
     def sky_rate_per_pixel(self):
@@ -491,6 +510,13 @@ class LFASTETC:
         if int(n_exp) != n_exp or n_exp < 1:
             raise ValueError(f"n_exp must be a positive integer, got {n_exp!r}")
         return int(n_exp)
+
+    @staticmethod
+    def _check_mags(mags):
+        mags = np.atleast_1d(np.asarray(mags, float))
+        if not np.all(np.isfinite(mags)):
+            raise ValueError("mags must be finite")
+        return mags
 
     def _result(self, source, r, t, snr, n_exp, solved_for):
         snr_target = snr                                   # the scalar target in exposure-time mode
@@ -584,8 +610,10 @@ class LFASTETC:
         wavelength axis for ``"all"``).
         """
         n_exp = self._check_n_exp(n_exp)
-        mags = np.atleast_1d(np.asarray(mags, float))
+        mags = self._check_mags(mags)
         ts = np.atleast_1d(np.asarray(exptimes, float))
+        if np.any(ts < 0) or not np.all(np.isfinite(ts)):
+            raise ValueError("exptimes must be finite and >= 0")
         r = self.rates(source.with_mag(0.0))
         # ponytail: select the wavelength bins first so the (mag, t, bin) cube stays small
         sel = self._bin_mask(wavelength)
@@ -644,7 +672,7 @@ class LFASTETC:
     def exptime_vs_mag(self, source, mags, snr, wavelength=None, n_exp=1):
         """Total exposure time [s] to reach ``snr`` versus magnitude, reduced with ``wavelength`` as in :meth:`snr_grid`."""
         n_exp = self._check_n_exp(n_exp)
-        mags = np.atleast_1d(np.asarray(mags, float))
+        mags = self._check_mags(mags)
         r = self.rates(source.with_mag(0.0))
         sel = self._bin_mask(wavelength)
         s = r["n_star"][sel][None, :] * 10 ** (-0.4 * mags)[:, None]
@@ -652,17 +680,47 @@ class LFASTETC:
                                   r["n_pix"], positive("snr", snr, allow_zero=True), n_exp)
         return self._reduce(t, wavelength)
 
-    def reads_needed(self, source, exptime, margin=0.8):
-        """Smallest ``n_exp`` keeping the brightest pixel below ``margin * full_well``
-        (``0 < margin <= 1``) in a total exposure ``exptime`` [s]; 1 if nothing
-        saturates or the full well is unknown."""
+    def read_plan(self, source, exptime, margin=0.8):
+        """How to split a total exposure ``exptime`` [s] into reads.
+
+        ``n_exp`` is the smallest number of equal reads keeping the brightest pixel below
+        ``margin * full_well`` (``0 < margin <= 1``; 1 if nothing saturates or the full well is
+        unknown). Each read must also last at least ``Instrument.min_exptime``, so at most
+        ``max_reads = floor(exptime / min_exptime)`` fit. The plan is ``feasible`` only if
+        ``n_exp <= max_reads``; otherwise ``reason`` says which limit fails (the source is too
+        bright for this exposure, or the exposure is shorter than one minimum read).
+
+        Returns a dict: ``n_exp``, ``read_time_s`` (``exptime / n_exp``), ``min_read_time_s``,
+        ``max_reads`` (``None`` if there is no minimum), ``peak_e_per_pixel`` (brightest pixel
+        in one read of the plan), ``limit_e`` (``margin * full_well``), ``feasible``, ``reason``.
+        """
         margin = positive("margin", margin)
         if margin > 1:
             raise ValueError(f"margin is a fraction of the full well and must be <= 1, got {margin}")
+        exptime = positive("exptime", exptime)
+        ins = self.instrument
         peak = self.snr(source, exptime, n_exp=1).peak_e_per_pixel
-        if not np.isfinite(peak).any():                   # every bin invalid: nothing to saturate
-            return 1
-        return int(max(1, np.ceil(np.nanmax(peak) / (margin * self.instrument.full_well))))
+        peak = float(np.nanmax(peak)) if np.isfinite(peak).any() else 0.0    # every bin invalid: nothing to saturate
+        limit = margin * ins.full_well
+        n = int(max(1, np.ceil(peak / limit)))
+        max_reads = int(exptime // ins.min_exptime) if ins.min_exptime > 0 else None
+        reason = ""
+        if max_reads == 0:
+            reason = f"exposure {exptime:g} s is shorter than the minimum read of {ins.min_exptime:g} s"
+        elif max_reads is not None and n > max_reads:
+            reason = (f"staying below {limit:,.0f} e- per pixel needs {n} reads, but only {max_reads} reads "
+                      f"of at least {ins.min_exptime:g} s fit in {exptime:g} s: the source is too bright")
+        return dict(n_exp=n, read_time_s=exptime / n, min_read_time_s=ins.min_exptime, max_reads=max_reads,
+                    peak_e_per_pixel=peak / n, limit_e=limit, feasible=not reason, reason=reason)
+
+    def reads_needed(self, source, exptime, margin=0.8):
+        """``read_plan(...)["n_exp"]``: the smallest ``n_exp`` keeping the brightest pixel below
+        ``margin * full_well``. Raises ``ValueError`` when that many reads do not fit above
+        ``Instrument.min_exptime`` (use :meth:`read_plan` to inspect the limits instead)."""
+        plan = self.read_plan(source, exptime, margin)
+        if not plan["feasible"]:
+            raise ValueError(f"no feasible read plan: {plan['reason']}")
+        return plan["n_exp"]
 
     # ---- throughput cascade ---------------------------------------------------
     def throughput_cascade(self, path="star"):

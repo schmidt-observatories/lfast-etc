@@ -22,7 +22,8 @@ what you built.
     #   18um fiber (1.48" on sky), combine=fiber, 1 input(s) | SkyCalc table skytable_secz1.3.fits x 1, 918 bins)
 
 The grid has one point per resolution element, :math:`\delta\lambda = \lambda/R`. The calculator
-is immutable: to change the instrument, the array or the sky, build a new one.
+is immutable, and so are its ``Telescope``, ``Instrument`` and ``Sky`` (setting an attribute
+raises): to change the instrument, the array or the sky, build a new one.
 
 2. Define a target
 ------------------
